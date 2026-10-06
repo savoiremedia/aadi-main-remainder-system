@@ -1,0 +1,17 @@
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+</IfModule>
+
+# Block direct access to sensitive files
+<FilesMatch "\.(env|log|json|lock|sh|md)$">
+    Require all denied
+</FilesMatch>
+
+# Block access to hidden directories
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
