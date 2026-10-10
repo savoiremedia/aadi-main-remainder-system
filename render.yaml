@@ -29,3 +29,43 @@ services:
         sync: false
       - key: APP_URL
         sync: false
+      - key: APP_PEPPER
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+
+  - type: cron
+    name: aadi-reminder-cron
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    schedule: "*/5 * * * *"
+    startCommand: curl -sf "${APP_URL}/api/cron.php?secret=${CRON_SECRET}" || true
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASS
+        sync: false
+      - key: GRAPH_TENANT_ID
+        sync: false
+      - key: GRAPH_CLIENT_ID
+        sync: false
+      - key: GRAPH_CLIENT_SECRET
+        sync: false
+      - key: GRAPH_SENDER_EMAIL
+        sync: false
+      - key: GRAPH_SENDER_NAME
+        sync: false
+      - key: UNSUBSCRIBE_SALT
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: APP_PEPPER
+        sync: false
+      - key: CRON_SECRET
+        sync: false

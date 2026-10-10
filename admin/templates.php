@@ -99,10 +99,10 @@ $socials = [
 .tag-chip:hover { background:#c7d2fe; }
 </style>
 
-<div class="row mb-4 align-items-center">
-    <div class="col">
+<div class="dash-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div>
         <h2 class="fw-bold text-dark m-0"><i class="fas fa-envelope-open-text text-teal me-2"></i>Email Template</h2>
-        <p class="text-muted small">Single dynamic template used for all reminder emails. Use variables to personalise content.</p>
+        <p class="text-muted small mb-0 mt-1">Single dynamic template used for all reminder emails. Use variables to personalise content.</p>
     </div>
 </div>
 

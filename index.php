@@ -1,5 +1,4 @@
 <?php
-// reminder/index.php
 require_once __DIR__ . '/includes/config.php';
 
 if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
@@ -7,17 +6,66 @@ if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true
     exit;
 }
 
+// Generate CSRF token
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
 $error = '';
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $username = trim($_POST['username'] ?? '');
-    $password = trim($_POST['password'] ?? '');
-    if ($username === 'admin' && $password === 'admin123') {
-        $_SESSION['admin_logged_in'] = true;
-        $_SESSION['admin_username']  = 'admin';
-        header('Location: ' . APP_URL . '/admin/dashboard.php');
-        exit;
+
+    // CSRF check
+    $session_token = $_SESSION['csrf_token'] ?? '';
+    $post_token    = $_POST['csrf_token'] ?? '';
+    if (empty($session_token) || empty($post_token) || !hash_equals($session_token, $post_token)) {
+        $error = 'Invalid request. Please try again.';
     } else {
-        $error = 'Invalid username or password.';
+        // Rate limiting — 5 attempts per 15 min per IP
+        $ip      = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+        $rk      = 'login_attempts_' . hash('sha256', $ip);
+        $attempts = $_SESSION[$rk]['count'] ?? 0;
+        $window   = $_SESSION[$rk]['window'] ?? 0;
+
+        if (time() > $window + 900) {
+            $_SESSION[$rk] = ['count' => 0, 'window' => time()];
+            $attempts = 0;
+        }
+
+        if ($attempts >= 5) {
+            $wait  = ceil(($window + 900 - time()) / 60);
+            $error = "Too many failed attempts. Please wait {$wait} minute(s).";
+        } else {
+            $username = trim($_POST['username'] ?? '');
+            $password = $_POST['password'] ?? '';
+
+            if (empty($username) || empty($password)) {
+                $error = 'Please enter your username and password.';
+            } else {
+                $stmt = $pdo->prepare("SELECT id, username, password_hash FROM users WHERE username = :u LIMIT 1");
+                $stmt->execute([':u' => $username]);
+                $user = $stmt->fetch();
+
+                $pepper   = $_ENV['APP_PEPPER'] ?? '';
+                $peppered = hash_hmac('sha256', $password, $pepper);
+                $valid    = $user && password_verify($peppered, $user['password_hash']);
+
+                if (!$valid) {
+                    $_SESSION[$rk]['count'] = $attempts + 1;
+                    if (!isset($_SESSION[$rk]['window'])) $_SESSION[$rk]['window'] = time();
+                    $error = 'Invalid username or password.';
+                } else {
+                    unset($_SESSION[$rk]);
+                    session_regenerate_id(true);
+                    $_SESSION['admin_logged_in'] = true;
+                    $_SESSION['admin_username']  = $user['username'];
+                    $_SESSION['user_id']         = $user['id'];
+                    $pdo->prepare("UPDATE users SET last_login = NOW() WHERE id = :id")->execute([':id' => $user['id']]);
+                    header('Location: ' . APP_URL . '/admin/dashboard.php');
+                    exit;
+                }
+            }
+        }
     }
 }
 ?>
@@ -27,6 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login — AADi Member Reminders</title>
+    <link rel="icon" type="image/x-icon" href="<?php echo APP_URL; ?>/assets/favicon.ico">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
     <style>
@@ -35,8 +84,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         body {
             min-height: 100vh;
             display: flex;
-            font-family: 'Segoe UI', sans-serif;
+            font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
             background: #0f172a;
+            -webkit-font-smoothing: antialiased;
         }
 
         /* ── Left branding panel ── */
@@ -77,10 +127,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             box-shadow: 0 8px 24px rgba(0,0,0,0.3);
         }
 
-        .brand-logo img {
-            width: 100%; height: 100%;
-            object-fit: contain;
-        }
+        .brand-logo img { width: 100%; height: 100%; object-fit: contain; }
 
         .brand-title {
             font-size: 2rem;
@@ -127,6 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flex: 1;
             background: #f8fafc;
             display: flex;
+            flex-direction: column;
             align-items: center;
             justify-content: center;
             padding: 40px 32px;
@@ -135,23 +183,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         .login-card {
             width: 100%;
             max-width: 420px;
+            animation: slideUp 0.5s cubic-bezier(0.34,1.56,0.64,1) both;
+            animation-delay: 0.1s;
         }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(28px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .brand-title {
+            animation: fadeDown 0.5s ease both;
+            animation-delay: 0.05s;
+        }
+        @keyframes fadeDown {
+            from { opacity: 0; transform: translateY(-12px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .brand-feature {
+            opacity: 0;
+            animation: featureIn 0.4s ease both;
+        }
+        .brand-feature:nth-child(1) { animation-delay: 0.2s; }
+        .brand-feature:nth-child(2) { animation-delay: 0.32s; }
+        .brand-feature:nth-child(3) { animation-delay: 0.44s; }
+        .brand-feature:nth-child(4) { animation-delay: 0.56s; }
+        @keyframes featureIn {
+            from { opacity: 0; transform: translateX(-16px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+        .login-left::before {
+            animation: orbFloat 8s ease-in-out infinite;
+        }
+        .login-left::after {
+            animation: orbFloat 10s ease-in-out infinite reverse;
+        }
+        @keyframes orbFloat {
+            0%,100% { transform: translate(0,0) scale(1); }
+            50%      { transform: translate(20px,20px) scale(1.08); }
+        }
+        @keyframes rippleAnim { to { transform: scale(4); opacity: 0; } }
 
-        .login-card-header {
-            margin-bottom: 36px;
-        }
-
-        .login-card-header h2 {
-            font-size: 1.6rem;
-            font-weight: 800;
-            color: #0f172a;
-            margin-bottom: 6px;
-        }
-
-        .login-card-header p {
-            color: #64748b;
-            font-size: 0.9rem;
-        }
+        .login-card-header { margin-bottom: 36px; }
+        .login-card-header h2 { font-size: 1.6rem; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+        .login-card-header p  { color: #64748b; font-size: 0.9rem; }
 
         .form-group { margin-bottom: 20px; }
 
@@ -165,9 +238,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             letter-spacing: 0.04em;
         }
 
-        .input-wrap {
-            position: relative;
-        }
+        .input-wrap { position: relative; }
 
         .input-wrap i.input-icon {
             position: absolute;
@@ -203,8 +274,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             transform: translateY(-50%);
             background: none; border: none;
             color: #94a3b8; cursor: pointer;
-            font-size: 0.85rem;
-            padding: 0;
+            font-size: 0.85rem; padding: 0;
             transition: color 0.15s;
         }
         .toggle-pw:hover { color: #0d9488; }
@@ -244,23 +314,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             margin-bottom: 20px;
         }
 
-        .login-footer {
-            text-align: center;
+        /* ── Footer ── */
+        .login-page-footer {
             margin-top: 32px;
-            font-size: 0.78rem;
+            text-align: center;
+            font-size: 0.75rem;
             color: #94a3b8;
+            line-height: 1.8;
         }
 
-        /* entrance animation */
-        .login-card {
-            animation: slideUp 0.4s cubic-bezier(0.34,1.56,0.64,1) both;
-        }
-        @keyframes slideUp {
-            from { opacity: 0; transform: translateY(24px); }
-            to   { opacity: 1; transform: translateY(0); }
+        .login-page-footer a {
+            color: #0d9488;
+            font-weight: 600;
+            text-decoration: none;
+            transition: color 0.15s;
         }
 
-        /* responsive */
+        .login-page-footer a:hover { color: #0f766e; text-decoration: underline; }
+
         @media (max-width: 768px) {
             .login-left { display: none; }
             body { background: #f8fafc; }
@@ -270,10 +341,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body>
 
-    <!-- Left branding panel -->
     <div class="login-left">
         <div class="brand-logo">
-            <img src="https://static.wixstatic.com/media/8b1b6e_c62faab59a5e42f7acf7d526be20bded~mv2.jpg/v1/fill/w_214,h_172,al_c,q_80,usm_0.66_1.00_0.01,enc_avif,quality_auto/external-file_edited_edited.jpg" alt="AADi Logo">
+            <img src="<?php echo APP_URL; ?>/AADi.jpg" alt="AADi Logo">
         </div>
         <h1 class="brand-title">AADi<br><span>Reminder</span><br>System</h1>
         <p class="brand-sub">Automated membership renewal reminders — so no member ever lapses unnoticed.</p>
@@ -297,7 +367,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 
-    <!-- Right form panel -->
     <div class="login-right">
         <div class="login-card">
             <div class="login-card-header">
@@ -313,13 +382,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <?php endif; ?>
 
             <form method="POST" novalidate>
+                <?php csrf_field(); ?>
                 <div class="form-group">
                     <label>Username</label>
                     <div class="input-wrap">
                         <i class="fas fa-user input-icon"></i>
                         <input type="text" name="username" placeholder="Enter username"
                                value="<?php echo e($_POST['username'] ?? ''); ?>"
-                               required autocomplete="username">
+                               required autocomplete="username" autofocus>
                     </div>
                 </div>
                 <div class="form-group">
@@ -339,8 +409,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </button>
             </form>
 
-            <div class="login-footer">
-                &copy; <?php echo date('Y'); ?> AADi. All rights reserved.
+            <div class="login-page-footer">
+                &copy; <?php echo date('Y'); ?> AADi. All rights reserved.<br>
+                Designed &amp; Developed by
+                <a href="https://s-sensemedia.com/" target="_blank" rel="noopener noreferrer">S-Sense Media</a>
             </div>
         </div>
     </div>

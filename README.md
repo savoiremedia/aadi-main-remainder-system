@@ -2,13 +2,13 @@
 
 <div align="center">
 
-![PHP](https://img.shields.io/badge/PHP-8.1+-777BB4?style=for-the-badge&logo=php&logoColor=white)
+![PHP](https://img.shields.io/badge/PHP-8.4+-777BB4?style=for-the-badge&logo=php&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
 ![Bootstrap](https://img.shields.io/badge/Bootstrap-5.3-7952B3?style=for-the-badge&logo=bootstrap&logoColor=white)
 ![Microsoft Graph](https://img.shields.io/badge/Microsoft_Graph-API-0078D4?style=for-the-badge&logo=microsoft&logoColor=white)
 ![Render](https://img.shields.io/badge/Deployed-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)
 
-**Automated membership renewal reminder system for AADi organization.**  
+**Automated membership renewal reminder system for AADi organization.**
 Sends personalized, interval-based emails to members whose memberships are expiring — so no member ever lapses unnoticed.
 
 </div>
@@ -29,6 +29,8 @@ Sends personalized, interval-based emails to members whose memberships are expir
 - [Setup & Installation](#setup--installation)
 - [Environment Variables](#environment-variables)
 - [Deployment (Render)](#deployment-render)
+- [Cron Jobs](#cron-jobs)
+- [API Endpoints](#api-endpoints)
 - [Usage](#usage)
 - [Security](#security)
 
@@ -36,10 +38,12 @@ Sends personalized, interval-based emails to members whose memberships are expir
 
 ## Overview
 
-AADi Reminder System is a single-admin PHP web application that automates membership renewal emails. Admins manage members, configure email templates, and trigger reminder campaigns via a clean dashboard UI.
+AADi Reminder System is a single-admin PHP web application that automates membership renewal emails. Admins manage members, configure email templates, and trigger reminder campaigns via a clean dashboard UI. A secure API cron endpoint enables fully automated daily email delivery without any manual intervention.
 
 ```
 No member expiring unnoticed  →  Import CSV  →  Select All  →  Send  →  Done
+                              OR
+Cron hits /api/cron.php daily  →  Auto-sends to all due members  →  Done
 ```
 
 ---
@@ -61,7 +65,10 @@ No member expiring unnoticed  →  Import CSV  →  Select All  →  Send  →  
 | 📤 CSV Export | Export current filtered member list |
 | 🔍 Advanced Filters | Search, status, expiry date, days range filters |
 | 📬 Dual Mail Provider | Microsoft Graph API (primary) + Gmail SMTP (fallback) |
-| 🔒 CSRF Protection | Every POST form protected |
+| 🔒 Login System | Pepper+bcrypt auth, CSRF, rate limiting (5 attempts / 15 min) |
+| 🤖 Keep-Alive Cron | `/api/cron.php` — daily DB ping + internal keep-alive email |
+| 🚀 Auto Reminder Cron | `/api/auto_remind.php` — automated daily member reminder sender (disabled by default) |
+| 🏥 Health Check | `/api/health.php` — DB connectivity check for uptime monitoring |
 | ☑️ Lifetime Eligibility | Track members eligible for upgrade to Lifetime plan |
 
 ---
@@ -74,6 +81,11 @@ No member expiring unnoticed  →  Import CSV  →  Select All  →  Send  →  
 └─────────────────────┬───────────────────────────────────────────┘
                       │ HTTP Request
                       ▼
+┌─────────────────────────────────────────────────────────────────┐
+│              index.php  (Login — pepper+bcrypt+CSRF)            │
+└──────────┬──────────────────────────────────────────────────────┘
+           │ Session authenticated
+           ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                     admin/*.php  (Entry Points)                 │
 │                                                                 │
@@ -107,9 +119,10 @@ No member expiring unnoticed  →  Import CSV  →  Select All  →  Send  →  
            ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                    Supabase PostgreSQL                          │
-│   (aws-1-ap-south-1 — dedicated AADi project)                  │
+│   (aws-1-ap-south-1 — shared AADi project)                     │
 │                                                                 │
 │   reminder_members    reminder_settings    reminder_logs        │
+│   users                                                         │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -119,6 +132,15 @@ No member expiring unnoticed  →  Import CSV  →  Select All  →  Send  →  
 
 ```
 Browser
+  │
+  ├─► GET  index.php  (Login page)
+  │         └─ CSRF token generated → form rendered
+  │
+  ├─► POST index.php  (Login submit)
+  │         ├─ CSRF verify
+  │         ├─ Rate limit check (5 attempts / 15 min per IP)
+  │         ├─ DB lookup → pepper + bcrypt verify
+  │         └─ Session set → redirect to admin/dashboard.php
   │
   ├─► GET  admin/dashboard.php
   │         │
@@ -133,10 +155,19 @@ Browser
   │         │
   │         └─ 5. require_once footer.php → flash toast → JS
   │
-  └─► POST admin/dashboard.php  (AJAX)
-            │
-            ├─ CSRF verify
-            └─ json_response() → exit
+  ├─► GET  api/cron.php?secret=...  (Keep-alive cron — no session)
+  │         ├─ Secret key validated
+  │         ├─ DB queried (keep Supabase active)
+  │         └─ One fixed email sent to internal address
+  │
+  └─► GET  api/auto_remind.php?secret=...  (Auto reminder cron — no session)
+            ├─ Secret key validated
+            ├─ auto_remind_enabled flag checked (exits if '0')
+            ├─ All eligible members fetched from DB
+            ├─ resolve_interval_key() per member
+            ├─ Skip: Lifetime, unsubscribed, already sent, outside window
+            ├─ Emails sent via Graph/SMTP
+            └─ reminder_logs updated
 ```
 
 ---
@@ -194,12 +225,12 @@ Today
        '15day'  → 15 days or less remaining
        '7day'   → 7 days or less remaining
        '1day'   → 1 day or less remaining
-       'expired'→ already expired
+       'expired'→ already expired (up to 5 days past)
 ```
 
 **Deduplication:** Each interval column (`reminder_30day_sent`, `reminder_15day_sent`, etc.) stores the timestamp when that reminder was sent. Once filled, that interval is permanently skipped for the current membership cycle. Columns are cleared automatically when `membership_valid_till` changes (renewal detected).
 
-**Lifetime Members:** Members with `membership_plan = 'Lifetime Membership'` have `membership_valid_till = NULL` and are skipped entirely in `send_job.php` before any interval logic runs.
+**Lifetime Members:** Members with `membership_plan = 'Lifetime Membership'` have `membership_valid_till = NULL` and are skipped entirely before any interval logic runs.
 
 ---
 
@@ -257,6 +288,15 @@ CREATE TABLE reminder_logs (
     sent_at    TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     error_msg  TEXT
 );
+
+-- Shared admin users table (shared with AADi Mailer)
+CREATE TABLE users (
+    id             SERIAL PRIMARY KEY,
+    username       VARCHAR(100) NOT NULL UNIQUE,
+    password_hash  TEXT NOT NULL,
+    last_login     TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 ```
 
 **Settings Key Namespaces:**
@@ -266,14 +306,15 @@ CREATE TABLE reminder_logs (
 | `tpl_` | Email template content, logo, social links, footer |
 | `flag_` | Interval enable/disable toggles (`flag_30day`, `flag_15day` …) |
 | `mail_`, `batch_` | Mail provider, sender name, batch size/delay |
+| `auto_remind_enabled` | Master switch for automated daily sends (`'0'` = off, `'1'` = on) |
 
 ---
 
 ## Tech Stack
 
 **Backend**
-- PHP 8.1+ (procedural, no framework)
-- PostgreSQL via Supabase (PDO) — dedicated project on `aws-1-ap-south-1`
+- PHP 8.4 (procedural, no framework)
+- PostgreSQL via Supabase (PDO) — shared project on `aws-1-ap-south-1`
 - PHPMailer 6.9 (Gmail SMTP fallback)
 
 **Email Delivery**
@@ -292,6 +333,7 @@ CREATE TABLE reminder_logs (
 - Supabase (hosted PostgreSQL, `aws-1-ap-south-1`)
 - Background jobs via CLI PHP + `exec()`
 - Job progress via temp JSON files + SSE polling
+- Automated cron via cron.org + Render cron service
 
 ---
 
@@ -299,15 +341,20 @@ CREATE TABLE reminder_logs (
 
 ```
 Reminder System/
-├── index.php                  # Login page
+├── index.php                  # Login page (pepper+bcrypt+CSRF+rate limiting)
 ├── unsubscribe.php            # Unsubscribe handler (HMAC verified)
 ├── .env                       # Secrets (git-ignored)
 ├── .env.example               # Template for environment variables
 ├── composer.json
 ├── Dockerfile                 # Docker image for Render deployment
-├── render.yaml                # Render service config
-├── start.sh                   # Local dev startup script
+├── render.yaml                # Render web service + cron job config
 ├── migration.sql              # DB schema + settings seed (reference)
+│
+├── api/
+│   ├── cron.php               # Keep-alive cron — DB ping + internal email only
+│   ├── auto_remind.php        # Automated daily reminder sender (disabled by default)
+│   ├── health.php             # Health check — DB status + member count
+│   └── .htaccess              # Disable directory listing
 │
 ├── admin/
 │   ├── dashboard.php          # Members table, CSV import, send reminders
@@ -343,7 +390,7 @@ Reminder System/
 ## Setup & Installation
 
 ### Prerequisites
-- PHP 8.1+
+- PHP 8.4+
 - Composer
 - PostgreSQL (or Supabase account)
 - Microsoft 365 app registration (for Graph API) **or** Gmail App Password
@@ -365,46 +412,32 @@ cp .env.example .env
 
 ### 3. Set Up Database
 
-Run the following in your PostgreSQL / Supabase SQL editor (or use `migration.sql`):
+Run `migration.sql` in your Supabase SQL editor, or run the schema manually:
 
 ```sql
-CREATE TABLE reminder_members (
-    id                    SERIAL PRIMARY KEY,
-    member_name           VARCHAR(255) NOT NULL,
-    membership_id         VARCHAR(100) NOT NULL UNIQUE,
-    membership_valid_till DATE,
-    email_address         VARCHAR(255) NOT NULL,
-    phone_no              VARCHAR(20),
-    membership_plan       VARCHAR(50) DEFAULT 'Annual Membership',
-    eligible_for_lifetime BOOLEAN DEFAULT FALSE,
-    unsubscribed          BOOLEAN DEFAULT FALSE,
-    reminder_30day_sent   TIMESTAMPTZ,
-    reminder_15day_sent   TIMESTAMPTZ,
-    reminder_7day_sent    TIMESTAMPTZ,
-    reminder_1day_sent    TIMESTAMPTZ,
-    reminder_expired_sent TIMESTAMPTZ,
-    last_reminder_send    TIMESTAMPTZ,
-    created_at            TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE reminder_settings (
-    setting_key   VARCHAR(50) PRIMARY KEY,
-    setting_value TEXT
-);
+-- See migration.sql for full schema + settings seed
 ```
 
-### 4. Start Dev Server
+### 4. Create Admin Account
+
+```bash
+php setup_admin.php
+# Or insert directly:
+# INSERT INTO users (username, password_hash) VALUES ('admin', '<bcrypt_hash>');
+```
+
+### 5. Start Dev Server
 
 ```bash
 bash start.sh
 # Opens http://localhost:8000
 ```
 
-### 5. Login
+### 6. Login
 
 ```
 Username: admin
-Password: admin123
+Password: (set during setup)
 ```
 
 ---
@@ -431,12 +464,18 @@ APP_URL=https://your-render-app.onrender.com
 APP_ENV=production
 UNSUBSCRIBE_SALT=<your-random-salt-string>
 
+# Auth
+APP_PEPPER=<your-pepper-string>
+
+# Cron API secret (used by cron.org / Render cron)
+CRON_SECRET=<your-cron-secret>
+
 # Gmail SMTP (optional fallback)
 # GMAIL_USER=yourname@gmail.com
 # GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx
 ```
 
-> **Important:** After updating `.env` locally, also update the same variables in your **Render service → Environment tab** and save to trigger a redeploy.
+> After updating `.env` locally, also update the same variables in **Render → Environment tab** and save to trigger a redeploy.
 
 ---
 
@@ -453,8 +492,7 @@ The app is deployed on [Render](https://render.com) using Docker.
 
 ### Update environment variables
 1. Render Dashboard → your service → **Environment** tab
-2. Update the changed values (e.g. `DB_HOST`, `DB_USER`, `DB_PASS` after Supabase migration)
-3. Click **Save Changes** → Render auto-redeploys
+2. Update values → **Save Changes** → Render auto-redeploys
 
 ### Manual redeploy
 ```
@@ -463,9 +501,105 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 
 ---
 
+## Cron Jobs
+
+Three cron jobs keep the system running:
+
+### 1. Keep-alive ping (every 5 minutes)
+Prevents Render free tier from sleeping and keeps Supabase active.
+
+| Setting | Value |
+|---|---|
+| URL | `https://your-app.onrender.com/api/health.php` |
+| Schedule | `*/5 * * * *` |
+| Method | GET |
+
+### 2. Daily keep-alive email (once per day)
+Sends one fixed internal email and queries the DB — keeps Supabase from pausing. No member emails sent.
+
+| Setting | Value |
+|---|---|
+| URL | `https://your-app.onrender.com/api/cron.php?secret=YOUR_CRON_SECRET` |
+| Schedule | `0 3 * * *` (9:00 AM IST) |
+| Method | GET |
+
+### 3. Automated daily member reminders (once per day) — disabled by default
+Scans all members, resolves interval windows, sends due reminder emails. Respects all interval flags and batch settings. Each interval fires only once per membership cycle.
+
+| Setting | Value |
+|---|---|
+| URL | `https://your-app.onrender.com/api/auto_remind.php?secret=YOUR_CRON_SECRET` |
+| Schedule | `0 6 * * *` (11:30 AM IST) |
+| Method | GET |
+
+> **This job is OFF by default.** Add the URL to cron-job.org now, but it will return `"status": "skipped"` until you activate it.
+
+**To activate** — run once in Supabase SQL editor:
+```sql
+UPDATE reminder_settings SET setting_value = '1' WHERE setting_key = 'auto_remind_enabled';
+```
+
+**To deactivate:**
+```sql
+UPDATE reminder_settings SET setting_value = '0' WHERE setting_key = 'auto_remind_enabled';
+```
+
+Set up all jobs at [cron-job.org](https://console.cron-job.org/dashboard). The `render.yaml` also includes a Render-native cron service as a backup.
+
+---
+
+## API Endpoints
+
+### `GET /api/health.php`
+No authentication required. Returns DB status and member count.
+
+```json
+{
+  "status": "ok",
+  "db": "connected",
+  "db_error": null,
+  "member_count": 342,
+  "checked_at": "2026-01-15 09:00:01",
+  "timezone": "Asia/Kolkata"
+}
+```
+
+### `GET /api/cron.php?secret=YOUR_CRON_SECRET`
+Requires `CRON_SECRET`. Queries the DB (keeps Supabase active) and sends one fixed keep-alive email. No member reminder emails triggered.
+
+```json
+{
+  "status": "ok",
+  "run_at": "15 Jan 2026, 09:00 AM",
+  "db": "connected",
+  "member_count": 342,
+  "email_sent": true,
+  "email_error": null
+}
+```
+
+### `GET /api/auto_remind.php?secret=YOUR_CRON_SECRET`
+Requires `CRON_SECRET`. Scans all eligible members and sends interval-based reminder emails. Returns `"skipped"` when `auto_remind_enabled = '0'`.
+
+```json
+{
+  "status": "ok",
+  "run_at": "15 Jan 2026, 12:00 PM",
+  "total_members": 342,
+  "sent": 12,
+  "skipped": 298,
+  "failed": 0,
+  "results": [
+    { "id": 5, "email": "doctor@example.com", "interval": "30day", "status": "sent" }
+  ]
+}
+```
+
+---
+
 ## Usage
 
-### Daily Workflow
+### Daily Workflow (Manual)
 
 ```
 1. Open dashboard
@@ -487,7 +621,7 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 | Membership ID | ✅ | Used as unique key for upsert |
 | Membership Valid Till | ✅ | Accepts `YYYY-MM-DD`, `DD/MM/YYYY`, `DD-MM-YYYY` etc. |
 | Email Address | ✅ | Validated before import |
-| Phone No. | ❌ | Optional — maps to `phone_no` column |
+| Phone No. | ❌ | Optional |
 | Membership Plan | ❌ | `Annual Membership` or `Lifetime Membership` (defaults to Annual) |
 
 ### Email Template Variables
@@ -500,16 +634,8 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 {{valid_till}}      → Expiry date formatted as "15 Aug, 2026"
 {{days_remaining}}  → Days left as integer
 {{phone_no}}        → Phone number or "—"
-{{contact_id}}      → Alias for phone_no (backward compat)
 {{email}}           → Member email address
 ```
-
-### Membership Plans
-
-| Plan | Expiry | Reminders | Notes |
-|---|---|---|---|
-| Annual Membership | Required date | All 5 intervals | Default plan |
-| Lifetime Membership | NULL (shown as —) | None — skipped | Gold badge in UI |
 
 ---
 
@@ -517,13 +643,15 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 
 | Measure | Implementation |
 |---|---|
+| Login Auth | Pepper + bcrypt (cost 12) via `password_verify()` |
 | CSRF Protection | `generate_csrf_token()` / `verify_csrf_token()` on every POST |
+| Rate Limiting | 5 failed attempts per IP per 15 min — session-based |
 | XSS Protection | `e()` wrapper (`htmlspecialchars`) on all output |
 | SQL Injection | PDO prepared statements throughout |
+| Cron Auth | `CRON_SECRET` key — `hash_equals()` comparison |
 | Unsubscribe Tokens | HMAC-SHA256 signed with `UNSUBSCRIBE_SALT` |
 | Credentials | Stored in `.env` (git-ignored), never hardcoded |
 | Session Security | `httponly`, `use_only_cookies`, secure flag on HTTPS |
-| File Uploads | MIME type validated against explicit allowlist |
 | CLI Guard | `send_job.php` exits if not invoked via CLI |
 | Sort Injection | Sort columns whitelisted before use in queries |
 
@@ -544,7 +672,7 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 1. Enable 2FA on your Google account
 2. Go to [App Passwords](https://myaccount.google.com/apppasswords)
 3. Generate a password for "Mail"
-4. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `.env` and Render Environment
+4. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `.env`
 5. Switch provider to `gmail` in Mail Settings
 
 ---
@@ -552,5 +680,6 @@ Render Dashboard → your service → Manual Deploy → Deploy latest commit
 <div align="center">
 
 Built for **AADi** — Automated membership renewal, zero manual tracking.
+Designed & Developed by [S-Sense Media](https://s-sensemedia.com)
 
 </div>

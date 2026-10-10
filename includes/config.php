@@ -9,18 +9,24 @@ if (basename($_SERVER['SCRIPT_FILENAME']) == 'config.php') {
 if (session_status() === PHP_SESSION_NONE) {
     ini_set('session.cookie_httponly', 1);
     ini_set('session.use_only_cookies', 1);
-    
+
+    // Ensure session save path is writable (critical for Docker/Render)
+    $sess_path = sys_get_temp_dir();
+    if (is_writable($sess_path)) {
+        ini_set('session.save_path', $sess_path);
+    }
+
     $isSecure = false;
     if (isset($_SERVER['HTTPS']) && ($_SERVER['HTTPS'] === 'on' || $_SERVER['HTTPS'] == 1)) {
         $isSecure = true;
     } elseif (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') {
         $isSecure = true;
     }
-    
+
     if ($isSecure) {
         ini_set('session.cookie_secure', 1);
     }
-    
+
     session_start();
 }
 
@@ -56,6 +62,7 @@ try {
         'flag_7day'       => '1',
         'flag_1day'       => '1',
         'flag_expired'    => '1',
+        'auto_remind_enabled' => '0',  // master switch — set to '1' to activate auto daily sends
         'tpl_single_subject' => 'Membership Renewal Reminder — {{days_remaining}} Days Left',
         'tpl_single_body'    => '',
     ];

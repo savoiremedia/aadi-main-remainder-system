@@ -39,8 +39,8 @@ if (basename($_SERVER['SCRIPT_FILENAME']) == 'sidebar.php') {
         </li>
     </ul>
     
-    <div class="p-3 text-center border-top border-secondary" style="background-color: var(--dark-bg); font-size: 0.8rem; color: #64748b; overflow: hidden; white-space: nowrap;">
-        <span class="sidebar-ver-text" style="opacity:0; transition: opacity 0.2s;">Version 1.0.0<br>&copy; <?php echo date('Y'); ?> AADi</span>
+    <div class="sidebar-footer border-top border-secondary">
+        <span class="sidebar-ver-text">v1.0 &nbsp;&middot;&nbsp; &copy; <?php echo date('Y'); ?> AADi</span>
     </div>
 </nav>
 
@@ -48,14 +48,11 @@ if (basename($_SERVER['SCRIPT_FILENAME']) == 'sidebar.php') {
 (function() {
     const wrapper = document.getElementById('admin-wrapper');
     const sidebar = document.getElementById('admin-sidebar');
-    const verText = sidebar.querySelector('.sidebar-ver-text');
     sidebar.addEventListener('mouseenter', function() {
         wrapper.classList.add('sidebar-expanded');
-        if (verText) verText.style.opacity = '1';
     });
     sidebar.addEventListener('mouseleave', function() {
         wrapper.classList.remove('sidebar-expanded');
-        if (verText) verText.style.opacity = '0';
     });
 })();
 </script>

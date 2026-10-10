@@ -19,13 +19,23 @@ if (!empty($_SESSION['flash_success'])) {
 }
 ?>
             </div> <!-- .container-fluid -->
+
+            <footer style="text-align:center;padding:16px 24px 24px;font-size:0.75rem;color:#94a3b8;border-top:1px solid #f1f5f9;margin-top:8px;">
+                &copy; <?php echo date('Y'); ?> Association of Aesthetic Doctors of India &mdash; Internal Tool &nbsp;&middot;&nbsp;
+                Designed &amp; Developed by
+                <a href="https://s-sensemedia.com/" target="_blank" rel="noopener noreferrer" style="color:#0d9488;font-weight:600;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">S-Sense Media</a>
+            </footer>
+
         </div> <!-- #admin-content -->
     </div> <!-- #admin-wrapper -->
 
     <!-- SweetAlert2 JS -->
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" crossorigin="anonymous"></script>
     <!-- Bootstrap 5 Bundle JS -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"
+            integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
+    <!-- Premium Motion Engine -->
+    <script src="<?php echo APP_URL; ?>/assets/js/motion.js"></script>
 
     <script>
     // Fallback showToast if not already defined (for pages without the new toast system)
@@ -72,6 +82,7 @@ if (!empty($_SESSION['flash_success'])) {
     <style>
     @keyframes slideInRight { from{transform:translateX(60px);opacity:0} to{transform:translateX(0);opacity:1} }
     @keyframes toastProgress { from{width:100%} to{width:0%} }
+    @keyframes rippleAnim { to { transform:scale(4); opacity:0; } }
     </style>
 
 </body>

@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y \
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
-# Enable Apache mod_rewrite
-RUN a2enmod rewrite
+# Enable Apache mod_rewrite and mod_headers
+RUN a2enmod rewrite headers
 
 # Set working directory
 WORKDIR /var/www/html
@@ -38,6 +38,10 @@ RUN echo '<Directory /var/www/html>\n\
 RUN touch /var/www/html/mail_debug.log \
     && chown -R www-data:www-data /var/www/html \
     && chmod -R 755 /var/www/html \
-    && chmod 666 /var/www/html/mail_debug.log
+    && chmod 666 /var/www/html/mail_debug.log \
+    && mkdir -p /tmp/php_sessions \
+    && chown www-data:www-data /tmp/php_sessions \
+    && chmod 700 /tmp/php_sessions \
+    && echo 'session.save_path = /tmp/php_sessions' > /usr/local/etc/php/conf.d/sessions.ini
 
 EXPOSE 80

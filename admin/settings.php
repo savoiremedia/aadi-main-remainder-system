@@ -152,10 +152,10 @@ $tpl_logo_path      = $app_settings['tpl_logo_path']      ?? '';
 $tpl_logo_mime      = $app_settings['tpl_logo_mime']      ?? '';
 ?>
 
-<div class="row mb-4">
-    <div class="col">
-        <h2 class="fw-bold text-dark m-0">Mail Configuration</h2>
-        <p class="text-muted small">Email delivery settings, provider selection & email branding</p>
+<div class="dash-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div>
+        <h2 class="fw-bold text-dark m-0"><i class="fas fa-sliders-h text-teal me-2"></i>Mail Configuration</h2>
+        <p class="text-muted small mb-0 mt-1">Email delivery settings, provider selection &amp; email branding</p>
     </div>
 </div>
 

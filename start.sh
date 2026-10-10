@@ -1,6 +1,6 @@
 #!/bin/bash
 
-PROJECT_DIR="/home/nitesh/Desktop/Projects/Reminder System"
+PROJECT_DIR="/home/nitesh/Desktop/Projects/Reminder-System"
 PORT=8000
 URL="http://localhost:$PORT"
 
